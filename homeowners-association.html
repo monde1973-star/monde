@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HOA Manager</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--tx:#1d2433;--mu:#6b7488;--pr:#2f5bea;--pt:#fff;--bd:#e2e6ee;--ok:#1e9e5a;--bad:#d64545;--warn:#d98a0b}
+[data-theme=dark]{--bg:#12151c;--card:#1c212c;--tx:#e8ebf2;--mu:#9aa3b5;--pr:#6b8cff;--pt:#0b0e14;--bd:#2c3342}
+[data-theme=ocean]{--bg:#eaf6f8;--tx:#0e2a33;--mu:#5b7b86;--pr:#0a8fa8;--bd:#cfe5ea}
+[data-theme=forest]{--bg:#eef4ec;--tx:#1b2a1c;--mu:#667a67;--pr:#2e7d32;--bd:#d6e2d3}
+[data-theme=sunset]{--bg:#fff3ea;--tx:#33211a;--mu:#8a6b5c;--pr:#e2561f;--bd:#f1dccd}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+button,input,select,textarea{font:inherit;color:var(--tx)}
+input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card)}
+label{display:block;font-size:12px;color:var(--mu);margin:8px 0 3px}
+.btn{background:var(--pr);color:var(--pt);border:0;padding:8px 14px;border-radius:8px;cursor:pointer}
+.btn.s{background:transparent;color:var(--tx);border:1px solid var(--bd)}.btn.d{background:var(--bad);color:#fff}.btn.sm{padding:4px 9px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:16px}
+#login{min-height:100vh;display:grid;place-items:center;padding:16px}#login .card{width:340px}
+#app{display:none;min-height:100vh}
+nav{width:210px;background:var(--card);border-right:1px solid var(--bd);padding:16px 10px;position:fixed;top:0;bottom:0;overflow:auto}
+nav h2{margin:0 8px 14px;font-size:18px}nav a{display:block;padding:9px 12px;border-radius:8px;cursor:pointer;color:var(--tx)}
+nav a.on{background:var(--pr);color:var(--pt)}main{margin-left:210px;padding:22px;max-width:1100px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}.stat b{display:block;font-size:22px;margin-top:4px}.stat span{color:var(--mu);font-size:13px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--bd);vertical-align:top}th{font-size:12px;color:var(--mu);text-transform:uppercase}
+.wrap{overflow-x:auto}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
+.tag{padding:2px 8px;border-radius:99px;font-size:12px;background:var(--bd)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+#modal{position:fixed;inset:0;background:#0008;display:none;place-items:center;padding:12px;z-index:9}#modal>div{background:var(--card);border-radius:12px;padding:18px;width:620px;max-width:100%;max-height:92vh;overflow:auto}
+.bar{height:8px;background:var(--pr);border-radius:4px}.months{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.m{border:1px solid var(--bd);border-radius:8px;padding:8px;font-size:13px}.themes{display:flex;gap:10px;flex-wrap:wrap}
+@media(max-width:760px){nav{position:static;width:auto;display:flex;flex-wrap:wrap;gap:4px;border:0}nav h2{width:100%}main{margin:0;padding:12px}.two{grid-template-columns:1fr}}
+#rcpt{display:none}@media print{body>*:not(#rcpt){display:none!important}#rcpt{display:block;color:#000;background:#fff;padding:24px;font-family:Georgia,serif}#rcpt td{border-color:#999;color:#000}}
+</style></head><body>
+<div id="login"><form class="card" onsubmit="doLogin(event)"><h2 style="margin-top:0">🏘️ HOA Manager</h2>
+<label>Username</label><input id="lu" required autofocus><label>Password</label><input id="lp" type="password" required>
+<p id="le" class="bad" style="min-height:20px;margin:8px 0"></p><button class="btn" style="width:100%">Sign in</button>
+<p style="color:var(--mu);font-size:12px">First time? Use admin / admin123, then change the password under Users.</p></form></div>
+<div id="app"><nav id="nav"></nav><main id="main"></main></div>
+<div id="rcpt"></div>
+<div id="modal" onclick="if(event.target===this)closeModal()"><div id="mbody"></div></div>
+<script>
+const $=s=>document.querySelector(s),uid=()=>Math.random().toString(36).slice(2,9),
+esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
+php=n=>'₱'+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}),
+METHODS=['Cash','GCash','Maya','Bank Transfer','Check'],TYPES=['House','Townhouse','Condo / Apartment','Lot only','Other'],
+MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let db,me=null,page='dashboard',yr=new Date().getFullYear(),q='',lastView=null,rp=null;
+const KEY='hoa_db_v1',CATS=['Monthly Dues','Miscellaneous','Stickers'],isDues=p=>!p.cat||p.cat=='Monthly Dues',catOf=p=>p.cat||'Monthly Dues';
+function load(){try{db=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+ db=db||{members:[],payments:[],users:[],reminders:[],theme:'light'};db.log=db.log||[];db.cash=db.cash||[];migrate()}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){alert('Could not save data in this browser.')}}
+async function hash(s){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('hoa'+s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+ catch(e){let x=5381;for(const c of 'hoa'+s)x=(x*33^c.charCodeAt(0))>>>0;return 'f'+x}}
+const role=()=>db.users.find(u=>u.name==me)?.role,isAdmin=()=>role()=='Admin';
+const cm=()=>ld(new Date()).slice(0,7);
+function dueFor(m,k){let a=m.dues;(m.schedule||'').split('\n').map(l=>l.split(',')).filter(x=>/^\d{4}-\d{2}$/.test((x[0]||'').trim())&&x[1]!==undefined&&x[1].trim()!==''&&!isNaN(x[1])).map(x=>[x[0].trim(),+x[1]]).sort((a,b)=>a[0]<b[0]?-1:1).forEach(x=>{if(x[0]<=k)a=x[1]});return a}
+const owedAmt=m=>owed(m).reduce((t,k)=>t+dueFor(m,k),0);
+function setTheme(t){db.theme=t;document.documentElement.dataset.theme=t;save()}
+async function init(){load();document.documentElement.dataset.theme=db.theme||'light';
+ if(!db.users.length){db.users.push({name:'admin',pw:await hash('admin123'),role:'Admin',perms:preset('Admin')});save()}
+ const s=sessionStorage.getItem('hoa_me');if(s&&db.users.find(u=>u.name==s)){me=s;start()}}
+async function doLogin(e){e.preventDefault();const u=db.users.find(u=>u.name.toLowerCase()==$('#lu').value.trim().toLowerCase());
+ if(u&&u.pw==await hash($('#lp').value)){me=u.name;sessionStorage.setItem('hoa_me',me);$('#lp').value='';$('#le').textContent='';logIt('Login','Signed in');start()}else{logIt('Login failed','Username: '+$('#lu').value.trim(),'—');$('#le').textContent='Invalid username or password.'}}
+function logout(){logIt('Logout','Signed out');sessionStorage.removeItem('hoa_me');me=null;$('#app').style.display='none';$('#login').style.display='grid'}
+function start(){$('#login').style.display='none';$('#app').style.display='block';go('dashboard')}
+function go(p){if(!can(p,'view')){const f=firstPage();if(!f){$('#nav').innerHTML='<h2>🏘️ HOA Manager</h2><a onclick="logout()">🚪 Sign out</a>';$('#main').innerHTML='<h1>No access</h1><p>Your account has no module access. Ask an admin.</p>';return}p=f}page=p;const items=[['dashboard','📊 Dashboard'],['members','👥 Members'],['cash','💵 Cash Ledger'],['reports','📈 Reports'],['reminders','🔔 Reminders'],['audit','📜 Audit Log'],['settings','⚙️ Settings']].filter(i=>can(i[0],'view'));
+ $('#nav').innerHTML='<h2>🏘️ HOA Manager</h2>'+items.map(i=>`<a class="${p==i[0]?'on':''}" onclick="go('${i[0]}')">${i[1]}</a>`).join('')+
+ `<a onclick="logout()">🚪 Sign out<br><small>${esc(me)} · ${role()}</small></a>`;
+ $('#main').innerHTML=({dashboard,members,reports,cash,reminders,audit,settings})[p]();window.scrollTo(0,0)}
+function openModal(h){$('#mbody').innerHTML=h;$('#modal').style.display='grid'}
+function closeModal(){$('#modal').style.display='none';lastView=null}
+// ---- helpers
+const mem=id=>db.members.find(m=>m.id==id),mname=id=>mem(id)?.name||'(deleted)';
+const paidFor=(id,ym)=>db.payments.filter(p=>p.memberId==id&&isDues(p)&&p.month==ym).reduce((s,p)=>s+(p.credit??p.amount),0);
+function owed(m){const out=[],now=cm();let d=new Date();d.setDate(1);d.setMonth(d.getMonth()-23);let s=ld(d).slice(0,7);
+ const mi=(m.moveIn||'').slice(0,7);if(mi>s)s=mi;let[y,mo]=s.split('-').map(Number);
+ while((y+'-'+String(mo).padStart(2,'0'))<=now){const k=y+'-'+String(mo).padStart(2,'0');if(paidFor(m.id,k)<dueFor(m,k))out.push(k);if(++mo>12){mo=1;y++}}return out}
+const ymLabel=k=>MN[+k.slice(5)-1]+' '+k.slice(0,4),forLbl=p=>isDues(p)?ymLabel(p.month)+(p.discPct?' <small class="ok">−'+p.discPct+'% disc</small>':'')+(p.penPct?' <small class="bad">+'+p.penPct+'% penalty</small>':''):esc(p.cat)+(p.note?' – '+esc(p.note):'');
+function pTable(list,del,plain){return `<div class="wrap"><table><tr><th>Date</th><th>Member</th><th>For</th><th>Method</th><th>Reference</th><th>Amount</th>${plain?'':'<th></th>'}</tr>`+
+ (list.map(p=>`<tr><td>${esc(p.date)}</td><td>${esc(mname(p.memberId))}</td><td>${forLbl(p)}</td><td>${p.method}</td><td>${esc(p.ref)}</td><td>${php(p.amount)}</td>${plain?'':`<td style="white-space:nowrap"><button class="btn s sm" title="Print receipt" onclick="receipt('${p.id}')">🧾</button>${del&&can('payments','delete')?` <button class="btn d sm" onclick="delPay('${p.id}')">✕</button>`:''}</td>`}</tr>`).join('')||'<tr><td colspan=7 style="color:var(--mu)">No payments yet.</td></tr>')+'</table></div>'}
+// ---- dashboard
+function dashboard(){const k=cm(),act=db.members.filter(m=>(m.moveIn||'').slice(0,7)<=k);
+ const exp=act.reduce((s,m)=>s+dueFor(m,k),0),col=db.payments.filter(p=>isDues(p)&&p.month==k).reduce((s,p)=>s+p.amount,0),
+ unpaid=act.filter(m=>paidFor(m.id,k)<dueFor(m,k)).length,od=db.members.map(m=>({m,o:owed(m)})).filter(x=>x.o.length);
+ const odAmt=od.reduce((s,x)=>s+owedAmt(x.m),0),by=METHODS.map(x=>[x,db.payments.filter(p=>p.date.slice(0,7)==k&&p.method==x).reduce((s,p)=>s+p.amount,0)]),mx=Math.max(1,...by.map(b=>b[1]));
+ const rec=[...db.payments].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,6);
+ return `<h1>Dashboard</h1><div class="grid">
+ <div class="stat"><span>Members</span><b>${db.members.length}</b></div>
+ <div class="stat"><span>Expected (${ymLabel(k)})</span><b>${php(exp)}</b></div>
+ <div class="stat"><span>Collected (${ymLabel(k)})</span><b class="ok">${php(col)}</b></div>
+ <div class="stat"><span>Stickers & misc (${ymLabel(k)})</span><b>${php(db.payments.filter(p=>!isDues(p)&&p.date.slice(0,7)==k).reduce((t,p)=>t+p.amount,0))}</b></div>
+ <div class="stat"><span>Unpaid this month</span><b class="warn">${unpaid}</b></div>
+ <div class="stat"><span>Total overdue</span><b class="bad">${php(odAmt)}</b></div></div>${cashDash()}
+ <div class="two" style="gap:16px"><div class="card"><h3 style="margin-top:0">This month by method</h3>${by.map(b=>`<div style="margin:8px 0"><div class="row" style="margin:0"><span>${b[0]}</span><span>${php(b[1])}</span></div><div class="bar" style="width:${b[1]/mx*100}%"></div></div>`).join('')}</div>
+ <div class="card"><h3 style="margin-top:0">Members with overdue dues</h3>${od.slice(0,6).map(x=>`<div class="row" style="margin:6px 0"><span>${esc(x.m.name)}</span><span class="bad">${x.o.length} mo · ${php(owedAmt(x.m))}</span></div>`).join('')||'<p style="color:var(--mu)">Everyone is up to date 🎉</p>'}</div></div>
+ <div class="card"><h3 style="margin-top:0">Recent payments</h3>${pTable(rec)}</div>${cashRecent()}`}
+// ---- members
+function members(){const l=db.members.filter(m=>(m.name+m.address+m.phone+(m.profession||'')+(m.business||'')).toLowerCase().includes(q.toLowerCase())),k=cm();
+ return `<div class="row"><h1 style="margin:0">HOA Members</h1>${can('members','add')?'<button class="btn" onclick="memberForm()">+ Add member</button>':''}</div>
+ <input placeholder="Search name, address, phone…" value="${esc(q)}" oninput="q=this.value;const p=this.selectionStart;go('members');const i=$('#main input');i.focus();i.setSelectionRange(p,p)" style="margin-bottom:12px">
+ <div class="card wrap"><table><tr><th>Name</th><th>Address</th><th>Phone</th><th>Type</th><th>Dues</th><th>${ymLabel(k)}</th><th></th></tr>`+
+ (l.map(m=>{const o=owed(m).length,st=paidFor(m.id,k)>=dueFor(m,k)?'<span class="ok">Paid</span>':'<span class="warn">Unpaid</span>';
+ return `<tr><td><div style="display:flex;gap:8px;align-items:center">${av(m,38)}<div><b>${esc(m.name)}</b>${m.officer=='Officer'?' <span class="tag">Officer</span>':''}<br><small style="color:var(--mu)">${esc(m.profession)}${m.business?' · '+esc(m.business):''}</small></div></div></td><td>${esc(m.address)}</td><td>${esc(m.phone)}</td><td>${esc(m.type)}</td><td>${php(dueFor(m,k))}</td><td>${st}${o>1?` <small class="bad">(${o} mo overdue)</small>`:''}</td>
+ <td style="white-space:nowrap"><button class="btn s sm" onclick="viewMember('${m.id}')">View</button> ${can('payments','add')?`<button class="btn s sm" onclick="payForm('${m.id}')">💳 Pay</button> `:''}${can('members','edit')?`<button class="btn s sm" onclick="memberForm('${m.id}')">Edit</button> `:''}${can('members','delete')?`<button class="btn d sm" onclick="delMember('${m.id}')">✕</button>`:''}</td></tr>`}).join('')||'<tr><td colspan=7 style="color:var(--mu)">No members found.</td></tr>')+'</table></div>'}
+function memberForm(id){if(id?!can('members','edit'):!can('members','add'))return alert('You do not have permission for this.');const m=id?mem(id):{dues:500,type:'House',moveIn:ld(new Date())};
+ const f=(n,l,t='text',x='')=>`<div><label>${l}</label><input name="${n}" type="${t}" value="${esc(m[n])}" ${x}></div>`,ta=(n,l,ph)=>`<label>${l}</label><textarea name="${n}" rows="3" placeholder="${ph}">${esc(m[n])}</textarea>`;
+ openModal(`<h2 style="margin-top:0">${id?'Edit':'Add'} member</h2><form onsubmit="saveMember(event,'${id||''}')"><div style="display:flex;gap:12px;align-items:center"><img id="pv" src="${esc(m.photo)}" style="display:${m.photo?'block':'none'};width:80px;height:80px;object-fit:cover;border-radius:50%"><div style="flex:1"><label>Photo</label><input type="file" accept="image/*" onchange="pickPhoto(this)"><input type="hidden" name="photo" value="${esc(m.photo)}"><a style="cursor:pointer;font-size:12px;color:var(--pr)" onclick="clearPhoto(this.closest('form'))">Remove photo</a></div></div><div class="two">${f('name','Full name','text','required')}${f('phone','Phone','tel')}</div>
+ ${f('address','Address','text','required')}<div class="two">${f('moveIn','Move-in date','date')}${f('dues','Monthly dues (₱)','number','min=0 step=0.01 required')}
+ <div><label>Property type</label><select name="type">${TYPES.map(t=>`<option ${m.type==t?'selected':''}>${t}</option>`).join('')}</select></div>${f('emergency','Emergency contact (name, number)')}</div>
+ <div class="two">${f('profession','Profession')}<div><label>Officer / Non-officer</label><select name="officer">${['Non-officer','Officer'].map(t=>`<option ${m.officer==t?'selected':''}>${t}</option>`).join('')}</select></div></div>${f('business','Type of business (if any)')}${ta('household','Household members (one per line: name, relation)','Maria Cruz, Spouse')}${ta('vehicles','Vehicles (one per line: plate, make/model)','ABC 1234, Toyota Vios')}${ta('schedule','Custom dues schedule (optional; one per line: YYYY-MM, new amount; 0 = waived)','2026-07, 650')}${ta('notes','Notes','')}
+ <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn s" onclick="closeModal()">Cancel</button><button class="btn">Save</button></div></form>`)}
+function saveMember(e,id){e.preventDefault();if(id?!can('members','edit'):!can('members','add'))return alert('You do not have permission for this.');if(!once())return;const o=Object.fromEntries(new FormData(e.target));o.dues=+o.dues||0;o.name=o.name.trim();o.address=o.address.trim();
+ {const ot=db.members.filter(m=>m.id!=id),nm=nn(o.name),ph=(o.phone||'').replace(/\D/g,'');
+ if(ot.some(m=>nn(m.name)==nm&&nn(m.address)==nn(o.address)))return alert('A member with the same name and address already exists.');
+ const sim=ot.find(m=>nn(m.name)==nm)||(ph&&ot.find(m=>(m.phone||'').replace(/\D/g,'')==ph));
+ if(sim&&!confirm('A similar member already exists ('+sim.name+', '+sim.address+'). Save anyway?'))return}
+ if(id){const old={...mem(id)},ch=Object.keys(o).filter(k=>String(old[k]??'')!=String(o[k]??'')).map(k=>k=='photo'?'photo':k+': '+String(old[k]??'').slice(0,40)+' → '+String(o[k]??'').slice(0,40));Object.assign(mem(id),o);logIt('Member edited',o.name+(ch.length?' — '+ch.join('; '):' — no changes'))}else{o.id=uid();db.members.push(o);logIt('Member added',o.name+' · dues '+php(o.dues))}save();closeModal();go('members')}
+function delMember(id){if(!can('members','delete'))return;if(confirm('Delete this member and all their payment records?')){logIt('Member deleted',mname(id)+' (and '+db.payments.filter(p=>p.memberId==id).length+' payment record(s))');db.members=db.members.filter(m=>m.id!=id);db.payments=db.payments.filter(p=>p.memberId!=id);save();go('members')}}
+function viewMember(id,y){y=y||yr;yr=y;lastView=id;const m=mem(id),L=s=>(s||'').split('\n').filter(x=>x.trim()).map(x=>`<li>${esc(x)}</li>`).join('')||'<li style="color:var(--mu)">None</li>';
+ const pay=db.payments.filter(p=>p.memberId==id).sort((a,b)=>b.month.localeCompare(a.month));
+ openModal(`<div class="row"><div style="display:flex;gap:14px;align-items:center">${av(m,90)}<h2 style="margin:0">${esc(m.name)}</h2></div><button class="btn s sm" onclick="closeModal()">Close</button></div>
+ <p style="color:var(--mu);margin:4px 0">${esc(m.address)} · ${esc(m.phone)} · ${esc(m.type)}</p>
+ <p>Moved in: <b>${esc(m.moveIn||'—')}</b> · Monthly dues: <b>${php(m.dues)}</b>${m.schedule?` <small>(schedule: ${esc(m.schedule).replace(/\n/g,'; ')})</small>`:''}<br>Emergency contact: <b>${esc(m.emergency||'—')}</b><br>Profession: <b>${esc(m.profession||'—')}</b> · <b>${esc(m.officer||'Non-officer')}</b> · Type of business: <b>${esc(m.business||'—')}</b></p>
+ <div class="two"><div><b>Household members</b><ul>${L(m.household)}</ul></div><div><b>Vehicles</b><ul>${L(m.vehicles)}</ul></div></div>
+ ${m.notes?`<p><b>Notes</b><br>${esc(m.notes).replace(/\n/g,'<br>')}</p>`:''}
+ ${can('payments','view')?`<div class="row"><b>Monthly payment records</b><span>${can('payments','add')?`<button class="btn sm" onclick="payForm('${id}')">+ Record payment</button> `:''}<button class="btn s sm" onclick="viewMember('${id}',${y-1})">◀</button> <b>${y}</b> <button class="btn s sm" onclick="viewMember('${id}',${y+1})">▶</button></span></div>
+ <div class="months">${MN.map((n,i)=>{const k=y+'-'+String(i+1).padStart(2,'0'),p=paidFor(id,k),pre=k<(m.moveIn||'').slice(0,7),ok=p>=dueFor(m,k);
+ return `<div class="m"><b>${n}</b><br>${pre?'<span style="color:var(--mu)">—</span>':ok?`<span class="ok">Paid ${php(p)}</span>`:`<span class="${k<cm()?'bad':'warn'}">${p?'Partial '+php(p):k<cm()?'Overdue':'Due'}</span>`}${!pre&&!ok&&can('payments','add')?`<br><a style="cursor:pointer;color:var(--pr)" onclick="payForm('${id}','${k}')">Record</a>`:''}</div>`}).join('')}</div>
+ <div class="row"><h4 style="margin:0">Payment history</h4><span><button class="btn s sm" onclick="memBackup('${id}')">⬇ Backup (JSON)</button> <button class="btn s sm" onclick="csv('m:${id}')">⬇ CSV</button>${can('settings','restore')?` <label class="btn s sm" style="cursor:pointer;display:inline-block;margin:0;font-size:13px;color:var(--tx)">⬆ Restore<input type="file" accept=".json" style="display:none" onchange="restoreMemPay(this.files[0])"></label>`:''}</span></div>${pTable(pay,1)}`:'<p style="color:var(--mu)">You do not have access to payment records.</p>'}`)}
+// ---- payments
+function repList(){const t=ld(new Date());if(!rp)rp={from:t.slice(0,4)+'-01-01',to:t,member:'',method:'',cat:''};
+ return db.payments.filter(p=>(!rp.from||p.date>=rp.from)&&(!rp.to||p.date<=rp.to)&&(!rp.member||p.memberId==rp.member)&&(!rp.method||p.method==rp.method)&&(!rp.cat||catOf(p)==rp.cat)).sort((a,b)=>a.date.localeCompare(b.date))}
+function repBody(){const l=repList(),tot=l.reduce((s,p)=>s+p.amount,0),by=METHODS.map(x=>[x,l.filter(p=>p.method==x).reduce((s,p)=>s+p.amount,0)]),
+ per=db.members.filter(m=>!rp.member||m.id==rp.member).map(m=>{const x=l.filter(p=>p.memberId==m.id);return{m,n:x.length,t:x.reduce((s,p)=>s+p.amount,0),o:owed(m).length}}).sort((a,b)=>b.t-a.t);
+ const od=!(rp.cat&&rp.cat!='Monthly Dues'),up=od?unpaidRows():[],upN=up.reduce((t,x)=>t+x.u.length,0),upTot=up.reduce((t,x)=>t+x.amt,0),um=Object.fromEntries(up.map(x=>[x.m.id,x.u.length])),
+ upHtml=od?`<h3>Unpaid months</h3><p style="color:var(--mu);margin:0 0 6px">Months in the From–To period with no or partial dues payment (member filter applies).</p><div class="wrap"><table><tr><th>Member</th><th>Unpaid months</th><th>Count</th><th>Balance</th></tr>${up.map(x=>`<tr><td>${esc(x.m.name)}</td><td>${x.u.map(k=>ymLabel(k)+(x.part.includes(k)?' (partial)':'')).join(', ')}</td><td>${x.u.length}</td><td class="bad">${php(x.amt)}</td></tr>`).join('')||'<tr><td colspan=4 style="color:var(--mu)">No unpaid months in this period 🎉</td></tr>'}${up.length?`<tr><td><b>Total</b></td><td></td><td><b>${upN}</b></td><td class="bad"><b>${php(upTot)}</b></td></tr>`:''}</table></div>`:'';
+ return `<p><b>Period:</b> ${rp.from||'start'} to ${rp.to||'today'} · <b>Payments:</b> ${l.length} · <b>Total collected:</b> ${php(tot)}</p>${cashSum()}${dpSum(l)}${od?`<p><b>Unpaid months:</b> ${upN} across ${up.length} member(s) · <b class="bad">${php(upTot)}</b></p>`:''}<p>${by.map(b=>`${b[0]}: <b>${php(b[1])}</b>`).join(' · ')}</p><p>${CATS.map(c=>`${c}: <b>${php(l.filter(p=>catOf(p)==c).reduce((t,p)=>t+p.amount,0))}</b>`).join(' · ')}</p>
+ <h3>Per member</h3><div class="wrap"><table><tr><th>Member</th><th>Payments</th><th>Total paid</th><th>Unpaid months (period)</th></tr>${per.map(x=>`<tr><td>${esc(x.m.name)}</td><td>${x.n}</td><td>${php(x.t)}</td><td class="${um[x.m.id]?'bad':''}">${um[x.m.id]||0}</td></tr>`).join('')||'<tr><td colspan=4>No members.</td></tr>'}<tr><td><b>Total</b></td><td>${l.length}</td><td><b>${php(tot)}</b></td><td></td></tr></table></div>
+ ${upHtml}${cashSec()}<h3>Payment details</h3>${pTable(l,0,1)}`}
+function reports(){repList();const r=rp;
+ return `<div class="row"><h1 style="margin:0">Reports</h1><span><button class="btn s" onclick="csv('report')">⬇ Export CSV</button> <button class="btn" onclick="printReport()">🖨 Print</button></span></div>
+ <div class="card"><div class="row" style="justify-content:flex-start"><button class="btn s sm" onclick="qr('m')">This month</button><button class="btn s sm" onclick="qr('lm')">Last month</button><button class="btn s sm" onclick="qr('y')">This year</button><button class="btn s sm" onclick="qr('ly')">Last year</button><button class="btn s sm" onclick="qr('')">All time</button></div><div class="two" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div><label>From</label><input type="date" value="${r.from}" onchange="rp.from=this.value;go('reports')"></div><div><label>To</label><input type="date" value="${r.to}" onchange="rp.to=this.value;go('reports')"></div>
+ <div><label>Member</label><select onchange="rp.member=this.value;go('reports')"><option value="">All members</option>${db.members.map(m=>`<option value="${m.id}" ${r.member==m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div>
+ <div><label>Category</label><select onchange="rp.cat=this.value;go('reports')"><option value="">All categories</option>${CATS.map(c=>`<option ${r.cat==c?'selected':''}>${c}</option>`).join('')}</select></div>
+ <div><label>Method</label><select onchange="rp.method=this.value;go('reports')"><option value="">All methods</option>${METHODS.map(x=>`<option ${r.method==x?'selected':''}>${x}</option>`).join('')}</select></div></div></div>
+ <div class="card">${repBody()}</div>`}
+function printReport(){logIt('Report printed','Collection report');$('#rcpt').innerHTML='<h2 style="margin:0">'+esc(hn())+' — Collection Report</h2>'+repBody();window.print()}
+function payForm(id,k){if(!can('payments','add'))return alert('You do not have permission for this.');if(!db.members.length)return alert('Add a member first.');const mm=id?mem(id):db.members[0];
+ openModal(`<h2 style="margin-top:0">Record payment</h2><form onsubmit="savePay(event)"><label>Member</label><select name="memberId" onchange="catChg(this.form)">${db.members.map(m=>`<option value="${m.id}" ${m.id==mm.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select>
+ <label>Category</label><select name="cat" onchange="catChg(this.form)">${CATS.map(c=>`<option>${c}</option>`).join('')}</select><div class="two"><div><label>Covers</label><select name="cover" onchange="catChg(this.form)"><option value="m">Single month</option><option value="r">Month range</option><option value="y">Whole year</option></select></div><div><label>Month / start month / year</label><input type="month" name="month" value="${k||cm()}" required onchange="catChg(this.form)"></div><div style="display:none"><label>To month</label><input type="month" name="monthTo" value="${k||cm()}" onchange="catChg(this.form)"></div><div><label>Total amount (₱)</label><input type="number" name="amount" min="0.01" step="0.01" value="${bal(mm,k||cm())||dueFor(mm,k||cm())}" required></div><div><label>Discount % (optional)</label><input type="number" name="disc" min="0" max="100" step="0.01" value="0" oninput="catChg(this.form)"></div><div><label>Penalty % (optional)</label><input type="number" name="pen" min="0" max="1000" step="0.01" value="0" oninput="catChg(this.form)"></div><div style="grid-column:1/-1"><small id="calc" style="color:var(--mu)"></small></div>
+ <div><label>Method</label><select name="method">${METHODS.map(x=>`<option>${x}</option>`).join('')}</select></div><div><label>Date paid</label><input type="date" name="date" value="${ld(new Date())}" required></div></div>
+ <label>Reference no. / check no. (optional)</label><input name="ref"><label>Note (e.g. sticker plate no., description)</label><input name="note"><div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn s" onclick="lastView?viewMember(lastView):closeModal()">Cancel</button><button class="btn">Save</button></div></form>`)}
+function catChg(f){const E=f.elements,d=E.cat.value=='Monthly Dues';E.cover.parentNode.style.display=d?'':'none';E.month.parentNode.style.display=d?'':'none';E.monthTo.parentNode.style.display=d&&E.cover.value=='r'?'':'none';E.disc.parentNode.style.display=d?'':'none';E.pen.parentNode.style.display=d?'':'none';E.month.required=d;
+ const c=document.getElementById('calc');if(c)c.textContent='';
+ if(d){const ms=covMonths(f);if(ms.length){const mm=mem(E.memberId.value),sm=fn=>ms.reduce((t,k)=>t+fn(mm,k),0),base=sm(bal)||sm(dueFor),dp=+E.disc.value||0,pp=+E.pen.value||0,ds=base*dp/100,pn=base*pp/100;E.amount.value=(base-ds+pn).toFixed(2);
+  if(c&&(dp||pp))c.textContent='Dues '+php(base)+(dp?' − discount '+php(ds):'')+(pp?' + penalty '+php(pn):'')+' = '+php(base-ds+pn)}}}
+function savePay(e){e.preventDefault();if(!can('payments','add'))return alert('You do not have permission for this.');if(!once())return;const o=Object.fromEntries(new FormData(e.target));o.amount=+o.amount;const du=o.cat=='Monthly Dues',dp=du?Math.min(100,Math.max(0,+o.disc||0)):0,pp=du?Math.max(0,+o.pen||0):0,fc=1-dp/100+pp/100;if(fc<=0)return alert('Discount cannot reduce the payment to zero or less.');o.credit=+(o.amount/fc).toFixed(2);if(!payOk(o,e.target))return;
+ if(o.cat=='Monthly Dues'&&o.cover!='m'){const ms=covMonths(e.target);if(!ms.length)return alert('Pick a valid month range.');let left=o.credit;const m=mem(o.memberId),g=uid(),tg=ms.filter(k=>bal(m,k)>0),use=tg.length?tg:ms,have=new Set(db.payments.map(sig)),n0=db.payments.length;
+  use.forEach((k,i)=>{const a=i==use.length-1?left:Math.min(tg.length?bal(m,k):dueFor(m,k),left);left-=a;const r={id:uid(),memberId:o.memberId,cat:o.cat,month:k,credit:+a.toFixed(2),amount:+(a*fc).toFixed(2),discPct:dp,penPct:pp,discAmt:+(a*dp/100).toFixed(2),penAmt:+(a*pp/100).toFixed(2),method:o.method,date:o.date,ref:o.ref,note:o.note,grp:g};if(a>0&&!have.has(sig(r)))db.payments.push(r)});
+  if(db.payments.length==n0)return alert('Nothing was recorded: those payments already exist.');logIt('Payment recorded',m.name+' · Monthly Dues '+ymLabel(ms[0])+(ms.length>1?' to '+ymLabel(ms[ms.length-1])+' ('+ms.length+' months)':'')+' · '+php(o.amount)+(dp?' · disc '+dp+'%':'')+(pp?' · penalty '+pp+'%':'')+' · '+o.method+(o.ref?' · ref '+o.ref:''));save();const v=lastView;closeModal();go(page);if(v)viewMember(o.memberId);return}
+ delete o.cover;delete o.monthTo;delete o.disc;delete o.pen;if(du){o.discPct=dp;o.penPct=pp;o.discAmt=+(o.credit*dp/100).toFixed(2);o.penAmt=+(o.credit*pp/100).toFixed(2)}else delete o.credit;if(o.cat!='Monthly Dues')o.month='';o.id=uid();db.payments.push(o);logIt('Payment recorded',payTxt(o));save();const v=lastView;closeModal();go(page);if(v)viewMember(o.memberId)}
+function delPay(id){if(!can('payments','delete'))return;if(confirm('Delete this payment?')){const p0=db.payments.find(p=>p.id==id);if(p0)logIt('Payment deleted',payTxt(p0));db.payments=db.payments.filter(p=>p.id!=id);save();go(page);if(lastView)viewMember(lastView)}}
+// ---- reminders
+function reminders(){const od=db.members.map(m=>({m,o:owed(m)})).filter(x=>x.o.length),t=ld(new Date());
+ return `<h1>Reminders</h1><div class="card"><h3 style="margin-top:0">Dues reminders</h3><div class="wrap"><table><tr><th>Member</th><th>Overdue months</th><th>Amount</th><th></th></tr>`+
+ (od.map(x=>`<tr><td>${esc(x.m.name)}<br><small style="color:var(--mu)">${esc(x.m.phone)}</small></td><td>${x.o.map(ymLabel).join(', ')}</td><td class="bad">${php(owedAmt(x.m))}</td><td><button class="btn s sm" onclick="copyMsg('${x.m.id}')">Copy message</button></td></tr>`).join('')||'<tr><td colspan=4 style="color:var(--mu)">No overdue dues 🎉</td></tr>')+`</table></div></div>
+ <div class="card"><h3 style="margin-top:0">My reminders</h3>${can('reminders','add')?`<form class="row" style="justify-content:flex-start" onsubmit="addRem(event)"><input name="text" placeholder="e.g. Board meeting, send receipts" required style="flex:2;min-width:180px"><input type="date" name="due" value="${t}" style="flex:1;min-width:140px"><button class="btn">Add</button></form>`:''}
+ ${[...db.reminders].sort((a,b)=>a.due.localeCompare(b.due)).map(r=>`<div class="row" style="margin:6px 0;border-bottom:1px solid var(--bd);padding-bottom:6px"><span style="${r.done?'text-decoration:line-through;color:var(--mu)':''}"><input type="checkbox" style="width:auto" ${r.done?'checked':''} ${can('reminders','edit')?'':'disabled'} onchange="togRem('${r.id}')"> ${esc(r.text)} <span class="tag ${!r.done&&r.due<t?'bad':''}">${r.due}</span></span>${can('reminders','delete')?`<button class="btn d sm" onclick="delRem('${r.id}')">✕</button>`:''}</div>`).join('')||'<p style="color:var(--mu)">No reminders yet.</p>'}</div>`}
+function copyMsg(id){const m=mem(id),o=owed(m),s=`Hello ${m.name}, this is a friendly reminder from the HOA that your monthly dues for ${o.map(ymLabel).join(', ')} are unpaid (total ${php(owedAmt(m))}). You may pay via ${METHODS.join(', ')}. Thank you!`;
+ (navigator.clipboard?navigator.clipboard.writeText(s):Promise.reject()).then(()=>alert('Message copied.'),()=>prompt('Copy this message:',s))}
+function addRem(e){e.preventDefault();if(!can('reminders','add'))return;const o=Object.fromEntries(new FormData(e.target));o.id=uid();o.done=false;db.reminders.push(o);logIt('Reminder added',o.text+' ('+o.due+')');save();go('reminders')}
+function togRem(id){if(!can('reminders','edit'))return;const r=db.reminders.find(r=>r.id==id);r.done=!r.done;logIt(r.done?'Reminder done':'Reminder reopened',r.text);save();go('reminders')}
+function delRem(id){if(!can('reminders','delete'))return;const r0=db.reminders.find(r=>r.id==id);if(r0)logIt('Reminder deleted',r0.text);db.reminders=db.reminders.filter(r=>r.id!=id);save();go('reminders')}
+// ---- users
+function users(){return `<h2>🔑 User Account & Access</h2><div class="card"><h3 style="margin-top:0">Change my password</h3><form class="row" style="justify-content:flex-start" onsubmit="chgPw(event)"><input type="password" name="pw" placeholder="New password (min 6 chars)" minlength="6" required style="max-width:280px"><button class="btn">Update</button></form></div>
+ <div class="card"><p style="margin-top:0;color:var(--mu)">Roles are presets: <b>Admin</b> full access · <b>Treasurer</b> manage members, payments, cash, reminders · <b>Collector</b> view, add members and payments · <b>Viewer</b> read-only. Click <b>Permissions</b> on a user to tick exactly which modules and actions they can use (the role then shows as Custom).</p>`+
+ (isAdmin()?`<div class="wrap"><table><tr><th>User</th><th>Role</th><th></th></tr>${db.users.map(u=>`<tr><td>${esc(u.name)}</td><td><select style="width:auto" onchange="setRole('${esc(u.name)}',this.value)" ${u.name==me?'disabled':''}>${['Admin','Treasurer','Collector','Viewer','Custom'].map(r=>`<option ${u.role==r?'selected':''} ${r=='Custom'&&u.role!='Custom'?'hidden disabled':''}>${r}</option>`).join('')}</select></td>
+ <td style="white-space:nowrap"><button class="btn s sm" onclick="permForm('${esc(u.name)}')">Permissions</button> <button class="btn s sm" onclick="resetPw('${esc(u.name)}')">Reset password</button> ${u.name==me?'':`<button class="btn d sm" onclick="delUser('${esc(u.name)}')">✕</button>`}</td></tr>`).join('')}</table></div>
+ <h3>Add user</h3><form class="row" style="justify-content:flex-start" onsubmit="addUser(event)"><input name="name" placeholder="Username" required style="max-width:170px"><input name="pw" type="password" placeholder="Password" minlength="6" required style="max-width:170px"><select name="role" style="width:auto"><option>Collector</option><option>Treasurer</option><option>Viewer</option><option>Admin</option></select><button class="btn">Add</button></form>`:'<p>Only admins can manage other users.</p>')+'</div>'}
+async function chgPw(e){e.preventDefault();db.users.find(u=>u.name==me).pw=await hash(e.target.pw.value);logIt('Password changed','Own password');save();alert('Password updated.');go('settings')}
+async function addUser(e){e.preventDefault();const f=e.target,n=f.elements.name.value.trim();if(!/^[\w.@ -]+$/.test(n))return alert('Username may only contain letters, numbers, spaces and . _ - @');if(db.users.some(u=>u.name.toLowerCase()==n.toLowerCase()))return alert('Username already exists.');
+ db.users.push({name:n,pw:await hash(f.elements.pw.value),role:f.elements.role.value,perms:preset(f.elements.role.value)});logIt('User added',n+' ('+f.elements.role.value+')');save();go('settings')}
+function setRole(n,r){const u0=db.users.find(u=>u.name==n);u0.role=r;u0.perms=preset(r);logIt('User role changed',n+' → '+r);save()}
+async function resetPw(n){const p=prompt('New password for '+n+' (min 6 chars):');if(p&&p.length>=6){db.users.find(u=>u.name==n).pw=await hash(p);logIt('Password reset','User '+n);save();alert('Password reset.')}}
+function delUser(n){if(confirm('Delete user '+n+'?')){logIt('User deleted',n);db.users=db.users.filter(u=>u.name!=n);save();go('settings')}}
+// ---- themes & settings
+function themes(){const T=[['light','Light','#2f5bea'],['dark','Dark','#6b8cff'],['ocean','Ocean','#0a8fa8'],['forest','Forest','#2e7d32'],['sunset','Sunset','#e2561f']];
+ return `<h2>🎨 Themes</h2><div class="card themes">${T.map(t=>`<button class="btn ${db.theme==t[0]?'':'s'}" onclick="setTheme('${t[0]}');go('settings')"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${t[2]};margin-right:6px"></span>${t[1]}</button>`).join('')}</div>`}
+function settings(){return `<h1>Settings</h1>`+hnCard()+themes()+users()+dupCard()+`<h2>💾 Backup & Restore</h2><div class="card"><h3 style="margin-top:0">Backup</h3><p style="color:var(--mu)">Data is stored in this browser only. Download a backup regularly.</p>${can('settings','backup')?'<button class="btn" onclick="backup()">⬇ Download backup</button>':'<p>Only admins and treasurers can download the full backup.</p>'}</div>
+ <div class="card"><h3 style="margin-top:0">Per-member payment backup</h3><p style="color:var(--mu)">Saves each member's payment transactions as a separate file. You can also back up or restore a single member from their View screen.</p><button class="btn" onclick="backupAll()">⬇ Download all (one file per member)</button>${can('settings','restore')?` <label class="btn s" style="cursor:pointer;display:inline-block;margin:0;font-size:14px;color:var(--tx)">⬆ Restore a member file<input type="file" accept=".json" style="display:none" onchange="restoreMemPay(this.files[0])"></label>`:''}</div>
+ <div class="card"><h3 style="margin-top:0">Export to Excel (CSV)</h3><p style="color:var(--mu)">Opens directly in Excel.</p><button class="btn s" onclick="csv('members')">⬇ Members</button> <button class="btn s" onclick="csv('payments')">⬇ Payments</button></div>
+ <div class="card"><h3 style="margin-top:0">Restore backup</h3><p style="color:var(--mu)">Replaces all current data with the contents of a backup file.</p>${can('settings','restore')?'<input type="file" accept=".json" onchange="restore(this.files[0])">':'<p>You do not have permission to restore backups.</p>'}</div>`}
+function backup(){if(!can('settings','backup'))return;logIt('Backup downloaded','Full backup');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.download='hoa-backup-'+ld(new Date())+'.json';a.click();URL.revokeObjectURL(a.href)}
+function restore(f){if(!f||!can('settings','restore'))return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.members)||!Array.isArray(d.payments)||!Array.isArray(d.users))throw 0;
+ if(!confirm('Replace ALL current data with this backup ('+d.members.length+' members, '+d.payments.length+' payments)?'))return;
+ d.reminders=d.reminders||[];d.log=d.log||[];d.cash=d.cash||[];db=d;migrate();logIt('Backup restored',d.members.length+' members, '+d.payments.length+' payments');save();document.documentElement.dataset.theme=db.theme||'light';if(!db.users.find(u=>u.name==me)){alert('Restored. Please sign in again.');logout()}else{alert('Backup restored.');go('settings')}}catch(e){alert('That file is not a valid HOA backup.')}};r.readAsText(f)}
+function receipt(id){const p=db.payments.find(x=>x.id==id),m=mem(p.memberId)||{};logIt('Receipt printed',payTxt(p));
+$('#rcpt').innerHTML=`<div style="max-width:520px;margin:0 auto;border:2px solid #000;padding:24px"><h2 style="text-align:center;margin:0">${esc(hn())}</h2><p style="text-align:center;margin:4px 0 16px;letter-spacing:2px">OFFICIAL RECEIPT</p>
+<table><tr><td>Receipt No.</td><td><b>OR-${p.id.toUpperCase()}</b></td></tr><tr><td>Date paid</td><td>${esc(p.date)}</td></tr><tr><td>Received from</td><td><b>${esc(m.name)}</b></td></tr><tr><td>Address</td><td>${esc(m.address)}</td></tr><tr><td>Payment for</td><td>${isDues(p)?'Monthly dues – '+ymLabel(p.month):esc(p.cat)+(p.note?' – '+esc(p.note):'')}</td></tr><tr><td>Method</td><td>${p.method}${p.ref?' – Ref '+esc(p.ref):''}</td></tr>${p.discAmt||p.penAmt?`<tr><td>Dues settled</td><td>${php(p.credit??p.amount)}</td></tr>${p.discAmt?`<tr><td>Discount (${p.discPct}%)</td><td>− ${php(p.discAmt)}</td></tr>`:''}${p.penAmt?`<tr><td>Penalty (${p.penPct}%)</td><td>+ ${php(p.penAmt)}</td></tr>`:''}`:''}<tr><td>Amount paid</td><td><b style="font-size:20px">${php(p.amount)}</b></td></tr></table>
+<p style="margin-top:36px">Received by: <u>&nbsp;&nbsp;${esc(me)}&nbsp;&nbsp;</u></p><p style="font-size:12px;text-align:center">Thank you for your payment.</p></div>`;window.print()}
+function csv(w){logIt('CSV exported',w=='members'?'Members':w=='report'?'Report':w.slice(0,2)=='m:'?'Payments of '+mname(w.slice(2)):'All payments');const qt=v=>'"'+String(v??'').replace(/"/g,'""').replace(/\n/g,' | ')+'"';let h,rows;
+if(w=='members'){h=['Full Name','Address','Phone','Move-In Date','Monthly Dues','Property Type','Profession','Officer / Non-officer','Type of Business','Emergency Contact','Household Members','Vehicles','Dues Schedule','Notes','Overdue Months','Overdue Amount'];
+ rows=db.members.map(m=>[m.name,m.address,'\t'+(m.phone||''),m.moveIn,m.dues,m.type,m.profession,m.officer||'Non-officer',m.business,m.emergency,m.household,m.vehicles,m.schedule,m.notes,owed(m).length,owedAmt(m)])}
+else{h=['Date Paid','Member','Category','For Month','Method','Reference','Note','Discount %','Penalty %','Discount Amount','Penalty Amount','Amount'];rows=(w=='report'?repList():w.slice(0,2)=='m:'?db.payments.filter(p=>p.memberId==w.slice(2)):db.payments).map(p=>[p.date,mname(p.memberId),catOf(p),isDues(p)?ymLabel(p.month):'',p.method,p.ref,p.note,p.discPct||0,p.penPct||0,p.discAmt||0,p.penAmt||0,p.amount])}
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+[...ttl(w,rows.length),h,...rows,...(w=='report'?[...unpaidCsv(),...cashCsv()]:[])].map(r=>r.map(qt).join(',')).join('\r\n')],{type:'text/csv'}));a.download='hoa-'+(w.slice(0,2)=='m:'?'payments-'+slug(mname(w.slice(2))):w)+'-'+ld(new Date())+'.csv';a.click();URL.revokeObjectURL(a.href)}
+const av=(m,z)=>m.photo?`<img src="${esc(m.photo)}" style="width:${z}px;height:${z}px;object-fit:cover;border-radius:50%;flex:none">`:`<span style="display:inline-grid;place-items:center;flex:none;width:${z}px;height:${z}px;border-radius:50%;background:var(--bd);font-size:${z/2.2}px">${esc((m.name||'?')[0]).toUpperCase()}</span>`;
+function pickPhoto(i){const fl=i.files[0];if(!fl)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,320/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+ const d=c.toDataURL('image/jpeg',.8);i.form.photo.value=d;const p=$('#pv');p.src=d;p.style.display='block'};im.onerror=()=>alert('Could not read that image.');im.src=r.result};r.readAsDataURL(fl)}
+function clearPhoto(fm){fm.photo.value='';$('#pv').style.display='none'}
+function covMonths(f){const E=f.elements,a=E.month.value;if(!a)return[];const c=E.cover.value;if(c=='m')return[a];let s=a,e=E.monthTo.value||a;if(c=='y'){s=a.slice(0,4)+'-01';e=a.slice(0,4)+'-12'}
+ const out=[];let[y,m]=s.split('-').map(Number);while((y+'-'+String(m).padStart(2,'0'))<=e&&out.length<60){out.push(y+'-'+String(m).padStart(2,'0'));if(++m>12){m=1;y++}}return out}
+function qr(k){const n=new Date(),y=n.getFullYear(),mo=n.getMonth(),d=(a,b,c)=>new Date(Date.UTC(a,b,c)).toISOString().slice(0,10);
+ const t={m:[d(y,mo,1),d(y,mo+1,0)],lm:[d(y,mo-1,1),d(y,mo,0)],y:[d(y,0,1),d(y,11,31)],ly:[d(y-1,0,1),d(y-1,11,31)],'':['','']}[k];rp.from=t[0];rp.to=t[1];go('reports')}
+const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'member';
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+function memBackup(id){const m=mem(id);logIt('Member backup downloaded',m.name);dl('hoa-payments-'+slug(m.name)+'-'+ld(new Date())+'.json',JSON.stringify({app:'hoa',kind:'member-payments',exported:new Date().toISOString(),member:m,payments:db.payments.filter(p=>p.memberId==id)},null,2),'application/json')}
+function backupAll(){if(!db.members.length)return alert('No members yet.');db.members.forEach((m,i)=>setTimeout(()=>memBackup(m.id),i*600))}
+function restoreMemPay(fl){if(!can('settings','restore'))return;if(!fl)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.kind!='member-payments'||!d.member||!d.member.id||!Array.isArray(d.payments))throw 0;
+ let m=mem(d.member.id)||db.members.find(x=>nn(x.name)==nn(d.member.name)&&nn(x.address)==nn(d.member.address));if(!m){if(!confirm('Member "'+d.member.name+'" is not in the list. Re-create them and restore '+d.payments.length+' payments?'))return;m=d.member;db.members.push(m)}
+ const have=new Set(db.payments.map(p=>p.id)),sg=new Set(db.payments.map(sig));let n=0;d.payments.forEach(p=>{if(p&&p.id&&!have.has(p.id)){p.memberId=m.id;if(sg.has(sig(p)))return;sg.add(sig(p));db.payments.push(p);n++}});
+ logIt('Member payments restored',m.name+' · '+n+' added, '+(d.payments.length-n)+' skipped');save();alert('Restored '+n+' payment(s) for '+m.name+'; '+(d.payments.length-n)+' already existed and were skipped.');go(page);if(lastView)viewMember(m.id)}catch(e){alert('That file is not a valid member payment backup.')}};r.readAsText(fl)}
+function logIt(a,d,u){(db.log=db.log||[]).push({id:uid(),ts:new Date().toISOString(),user:u||me||'—',action:a,detail:d||''});if(db.log.length>20000)db.log.splice(0,db.log.length-20000);save()}
+const payTxt=p=>mname(p.memberId)+' · '+(isDues(p)?'Monthly Dues '+ymLabel(p.month):p.cat+(p.note?' – '+p.note:''))+' · '+php(p.amount)+(p.discPct?' · disc '+p.discPct+'%':'')+(p.penPct?' · penalty '+p.penPct+'%':'')+' · '+p.method+(p.ref?' · ref '+p.ref:'');
+let al={from:'',to:'',user:'',act:'',q:''};
+const ld=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+function alList(){const q=al.q.toLowerCase();return [...(db.log||[])].reverse().filter(x=>(!al.from||ld(x.ts)>=al.from)&&(!al.to||ld(x.ts)<=al.to)&&(!al.user||x.user==al.user)&&(!al.act||x.action==al.act)&&(!q||(x.detail+x.action+x.user).toLowerCase().includes(q)))}
+function logTable(l,lim){return `<div class="wrap"><table><tr><th>Date / time</th><th>User</th><th>Action</th><th>Details</th></tr>${l.slice(0,lim).map(x=>`<tr><td style="white-space:nowrap">${esc(new Date(x.ts).toLocaleString())}</td><td>${esc(x.user)}</td><td><b>${esc(x.action)}</b></td><td>${esc(x.detail)}</td></tr>`).join('')||'<tr><td colspan=4 style="color:var(--mu)">No log entries.</td></tr>'}</table></div>`}
+function audit(){if(!can('audit','view'))return '<h1>Audit Log</h1><p>You do not have access to the audit log.</p>';const L=db.log||[],l=alList(),opts=(a,sel)=>a.map(v=>`<option ${v==sel?'selected':''}>${esc(v)}</option>`).join('');
+ return `<div class="row"><h1 style="margin:0">Audit Log</h1><span><button class="btn s" onclick="auditCsv()">⬇ Export CSV</button> <button class="btn" onclick="auditPrint()">🖨 Print</button></span></div>
+ <div class="card"><div class="two" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div><label>From</label><input type="date" value="${al.from}" onchange="al.from=this.value;go('audit')"></div><div><label>To</label><input type="date" value="${al.to}" onchange="al.to=this.value;go('audit')"></div>
+ <div><label>User</label><select onchange="al.user=this.value;go('audit')"><option value="">All users</option>${opts([...new Set(L.map(x=>x.user))],al.user)}</select></div>
+ <div><label>Action</label><select onchange="al.act=this.value;go('audit')"><option value="">All actions</option>${opts([...new Set(L.map(x=>x.action))].sort(),al.act)}</select></div>
+ <div><label>Search</label><input value="${esc(al.q)}" placeholder="Type, then Enter" onchange="al.q=this.value;go('audit')"></div></div></div>
+ <div class="card"><p style="color:var(--mu);margin-top:0">${l.length} of ${L.length} entries${l.length>500?' (showing latest 500; export or print for all)':''}. Entries cannot be edited or deleted from the app.</p>${logTable(l,500)}</div>`}
+function auditCsv(){const qt=v=>'"'+String(v??'').replace(/"/g,'""')+'"';logIt('Audit log exported','CSV');
+ dl('hoa-audit-log-'+ld(new Date())+'.csv','\ufeff'+[[hn()+' — Audit Log'],['Filters — From: '+(al.from||'start')+', To: '+(al.to||'today')+', User: '+(al.user||'All')+', Action: '+(al.act||'All')+' · Generated: '+new Date().toLocaleString()+' · Exported by: '+me],[],['Date/Time','User','Action','Details'],...alList().map(x=>[new Date(x.ts).toLocaleString(),x.user,x.action,x.detail])].map(r=>r.map(qt).join(',')).join('\r\n'),'text/csv')}
+function auditPrint(){logIt('Audit log printed','');$('#rcpt').innerHTML='<h2 style="margin:0">'+esc(hn())+' — Audit Log</h2>'+logTable(alList(),1e9);window.print()}
+const hn=()=>db.hoaName||'Homeowners Association';
+function ttl(w,n){const now=new Date().toLocaleString();let t,sub;
+ if(w=='members'){t='Members List';sub=n+' member(s)'}
+ else if(w=='report'){t='Collection Report';sub='Period: '+(rp.from||'start')+' to '+(rp.to||'today')+' · Member: '+(rp.member?mname(rp.member):'All')+' · Category: '+(rp.cat||'All')+' · Method: '+(rp.method||'All')+' · '+n+' payment(s)'}
+ else if(w.slice(0,2)=='m:'){t='Payment Transactions — '+mname(w.slice(2));sub=n+' payment(s)'}
+ else{t='Payment Transactions — All Members';sub=n+' payment(s)'}
+ return [[hn()+' — '+t],[sub+' · Generated: '+now+' · Exported by: '+me],[]]}
+function hnCard(){return `<div class="card"><h3 style="margin-top:0">HOA name</h3><p style="color:var(--mu)">Used as the title on CSV exports, receipts and printed reports.</p><form class="row" style="justify-content:flex-start" onsubmit="setHn(event)"><input name="n" value="${esc(db.hoaName||'')}" placeholder="Homeowners Association" style="max-width:340px" ${isAdmin()?'':'disabled'}><button class="btn" ${isAdmin()?'':'disabled'}>Save</button></form></div>`}
+function setHn(e){e.preventDefault();if(!isAdmin())return;db.hoaName=e.target.n.value.trim();logIt('HOA name changed',db.hoaName||'(default)');save();alert('Saved.');go('settings')}
+const nn=s=>String(s||'').toLowerCase().replace(/\s+/g,' ').trim(),
+sig=p=>[p.memberId,catOf(p),p.month||'',+p.amount,p.method,p.date,nn(p.ref),nn(p.note)].join('|'),
+bal=(m,k)=>Math.max(0,dueFor(m,k)-paidFor(m.id,k));
+let busy=0;function once(){if(busy)return false;busy=1;setTimeout(()=>busy=0,1200);return true}
+function payOk(o,f){const dues=o.cat=='Monthly Dues',m=mem(o.memberId),ref=nn(o.ref);
+ if(!m)return alert('Choose a member.'),false;
+ if(!(o.amount>0))return alert('Enter an amount greater than zero.'),false;
+ const ms=dues?(o.cover=='m'?[o.month]:covMonths(f)):[];
+ if(!dues||o.cover=='m'){const x=Object.assign({},o,{month:dues?o.month:''});if(db.payments.some(p=>sig(p)==sig(x)))return alert('This exact payment is already recorded (same member, month, amount, method, date and reference).'),false}
+ if(ref&&o.method!='Cash'){const x=db.payments.find(p=>p.method==o.method&&nn(p.ref)==ref);if(x&&!confirm('Reference "'+o.ref+'" ('+o.method+') was already used for '+mname(x.memberId)+' on '+x.date+'. Record anyway?'))return false}
+ if(dues&&ms.length){const bl=ms.map(k=>bal(m,k));
+  if(bl.every(b=>b==0)&&!confirm((ms.length>1?'All selected months are':ymLabel(ms[0])+' is')+' already fully paid for '+m.name+'. Record an extra payment anyway?'))return false;
+  if(o.cover=='m'&&bl[0]>0&&(o.credit??o.amount)>bl[0]&&!confirm('Dues settled '+php(o.credit??o.amount)+' is more than the remaining balance '+php(bl[0])+' for '+ymLabel(ms[0])+'. Record anyway?'))return false}
+ return true}
+function dupCard(){const seen=new Set(),dp=[];db.payments.forEach(p=>{const k=sig(p);if(seen.has(k))dp.push(p);else seen.add(k)});
+ const g={};db.members.forEach(m=>{const k=nn(m.name)+'|'+nn(m.address);(g[k]=g[k]||[]).push(m)});const dm=Object.values(g).filter(a=>a.length>1);
+ return `<div class="card"><h3 style="margin-top:0">Duplicate check</h3>`+(dp.length||dm.length?
+ (dm.length?`<p><b class="bad">${dm.length} duplicate member(s):</b> ${dm.map(a=>esc(a[0].name)+' ×'+a.length).join(', ')}. Delete the extra copy from the Members page (its payments are deleted with it).</p>`:'')+
+ (dp.length?`<p><b class="bad">${dp.length} duplicate payment record(s)</b> (identical member, month, amount, method, date and reference).</p>${can('payments','delete')?'<button class="btn d" onclick="removeDupPay()">Remove duplicate payments</button>':''}`:''):'<p>No duplicate members or payments found ✅</p>')+'</div>'}
+function removeDupPay(){if(!can('payments','delete'))return;if(!confirm('Remove duplicate payment records? The first copy of each is kept.'))return;const seen=new Set(),b=db.payments.length;
+ db.payments=db.payments.filter(p=>{const k=sig(p);if(seen.has(k))return false;seen.add(k);return true});logIt('Duplicate payments removed',(b-db.payments.length)+' record(s)');save();go('settings')}
+function unpaidRows(){const t=cm();let b=rp.to?rp.to.slice(0,7):t;if(b>t)b=t;
+ return db.members.filter(m=>!rp.member||m.id==rp.member).map(m=>{let s=rp.from?rp.from.slice(0,7):'';if(!s){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-23);s=ld(d).slice(0,7)}
+  const mi=(m.moveIn||'').slice(0,7);if(mi>s)s=mi;const ks=[];let[y,mo]=s.split('-').map(Number);
+  while((y+'-'+String(mo).padStart(2,'0'))<=b&&ks.length<120){ks.push(y+'-'+String(mo).padStart(2,'0'));if(++mo>12){mo=1;y++}}
+  const u=ks.filter(k=>bal(m,k)>0);return{m,u,amt:u.reduce((a,k)=>a+bal(m,k),0),part:u.filter(k=>paidFor(m.id,k)>0)}}).filter(x=>x.u.length)}
+function unpaidCsv(){if(rp.cat&&rp.cat!='Monthly Dues')return[];const up=unpaidRows();
+ return[[],['Unpaid Months'],['Member','Unpaid Months','Count','Balance'],...up.map(x=>[x.m.name,x.u.map(k=>ymLabel(k)+(x.part.includes(k)?' (partial)':'')).join('; '),x.u.length,x.amt]),
+ up.length?['Total','',up.reduce((a,x)=>a+x.u.length,0),up.reduce((a,x)=>a+x.amt,0)]:['None','','',0]]}
+let cf='';
+function cash(){const L=[...db.cash].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));let run=0;const rows=L.map(x=>{run+=x.type=='Deposit'?x.amount:-x.amount;return{...x,run}}),t=cashTot(L),show=rows.filter(x=>!cf||x.type==cf).reverse();
+ return `<div class="row"><h1 style="margin:0">Cash Ledger</h1><button class="btn s" onclick="cashExport()">⬇ Export CSV</button></div>
+ <div class="grid"><div class="stat"><span>Total deposits</span><b class="ok">${php(t.d)}</b></div><div class="stat"><span>Total withdrawals</span><b class="bad">${php(t.w)}</b></div><div class="stat"><span>Balance (deposits − withdrawals)</span><b>${php(t.d-t.w)}</b></div></div>
+ ${can('cash','add')?`<div class="card"><h3 style="margin-top:0">New entry</h3><form onsubmit="saveCash(event)"><div class="two" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div><label>Type</label><select name="type"><option>Deposit</option><option>Withdrawal</option></select></div><div><label>Date</label><input type="date" name="date" value="${ld(new Date())}" required></div><div><label>Amount (₱)</label><input type="number" name="amount" min="0.01" step="0.01" required></div><div><label>Reference (optional)</label><input name="ref"></div></div>
+ <label>Remarks</label><input name="remarks" required placeholder="e.g. Deposited collections to bank / Withdrawn for guard salary"><div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn">Save entry</button></div></form></div>`:''}
+ <div class="card"><div class="row"><b>Entries</b><select style="width:auto" onchange="cf=this.value;go('cash')"><option value="">All</option><option ${cf=='Deposit'?'selected':''}>Deposit</option><option ${cf=='Withdrawal'?'selected':''}>Withdrawal</option></select></div>
+ <div class="wrap"><table><tr><th>Date</th><th>Type</th><th>Amount</th><th>Remarks</th><th>Reference</th><th>By</th><th>Balance</th><th></th></tr>${show.map(x=>`<tr><td>${esc(x.date)}</td><td class="${x.type=='Deposit'?'ok':'bad'}">${x.type}</td><td>${php(x.amount)}</td><td>${esc(x.remarks)}</td><td>${esc(x.ref)}</td><td>${esc(x.by)}</td><td>${php(x.run)}</td><td>${can('cash','delete')?`<button class="btn d sm" onclick="delCash('${x.id}')">✕</button>`:''}</td></tr>`).join('')||'<tr><td colspan=8 style="color:var(--mu)">No entries yet.</td></tr>'}</table></div></div>`}
+const cashTot=l=>({d:l.filter(x=>x.type=='Deposit').reduce((t,x)=>t+x.amount,0),w:l.filter(x=>x.type=='Withdrawal').reduce((t,x)=>t+x.amount,0)});
+function saveCash(e){e.preventDefault();if(!can('cash','add'))return;if(!once())return;const o=Object.fromEntries(new FormData(e.target));o.amount=+o.amount;o.remarks=o.remarks.trim();o.ref=(o.ref||'').trim();
+ if(!(o.amount>0)||!o.remarks)return alert('Enter an amount and remarks.');
+ if(db.cash.some(x=>x.type==o.type&&x.date==o.date&&x.amount==o.amount&&nn(x.remarks)==nn(o.remarks)&&nn(x.ref)==nn(o.ref)))return alert('This exact entry is already recorded.');
+ if(o.type=='Withdrawal'){const t=cashTot(db.cash),bl=t.d-t.w;if(o.amount>bl&&!confirm('This withdrawal is more than the ledger balance ('+php(bl)+'). Record anyway?'))return}
+ o.id=uid();o.by=me;o.ts=new Date().toISOString();db.cash.push(o);logIt('Cash '+o.type.toLowerCase()+' recorded',php(o.amount)+' · '+o.remarks+(o.ref?' · ref '+o.ref:'')+' · '+o.date);save();go('cash')}
+function delCash(id){if(!can('cash','delete'))return;const x=db.cash.find(c=>c.id==id);if(x&&confirm('Delete this '+x.type.toLowerCase()+' of '+php(x.amount)+'?')){logIt('Cash '+x.type.toLowerCase()+' deleted',php(x.amount)+' · '+x.remarks+' · '+x.date);db.cash=db.cash.filter(c=>c.id!=id);save();go('cash')}}
+function cashExport(){logIt('CSV exported','Cash ledger');const qt=v=>'"'+String(v??'').replace(/"/g,'""')+'"';let run=0;
+ const L=[...db.cash].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id)).map(x=>{run+=x.type=='Deposit'?x.amount:-x.amount;return[x.date,x.type,x.amount,x.remarks,x.ref,x.by,run]});
+ dl('hoa-cash-ledger-'+ld(new Date())+'.csv','\ufeff'+[[hn()+' — Cash Ledger'],[L.length+' entr'+(L.length==1?'y':'ies')+' · Generated: '+new Date().toLocaleString()+' · Exported by: '+me],[],['Date','Type','Amount','Remarks','Reference','Recorded By','Balance'],...L].map(r=>r.map(qt).join(',')).join('\r\n'),'text/csv')}
+const cashRep=()=>[...db.cash].filter(x=>(!rp.from||x.date>=rp.from)&&(!rp.to||x.date<=rp.to)).sort((a,b)=>a.date.localeCompare(b.date));
+function cashSum(){if(rp.member)return'';const t=cashTot(cashRep());return `<p><b>Cash deposits:</b> ${php(t.d)} · <b>Cash withdrawals:</b> ${php(t.w)} · <b>Net:</b> <b>${php(t.d-t.w)}</b></p>`}
+function cashSec(){if(rp.member)return'';const l=cashRep(),t=cashTot(l);
+ return `<h3>Cash deposits & withdrawals</h3><div class="wrap"><table><tr><th>Date</th><th>Type</th><th>Amount</th><th>Remarks</th><th>Reference</th><th>Recorded by</th></tr>${l.map(x=>`<tr><td>${esc(x.date)}</td><td>${x.type}</td><td>${php(x.amount)}</td><td>${esc(x.remarks)}</td><td>${esc(x.ref)}</td><td>${esc(x.by)}</td></tr>`).join('')||'<tr><td colspan=6 style="color:var(--mu)">No cash entries in this period.</td></tr>'}${l.length?`<tr><td colspan=2><b>Total deposits</b></td><td colspan=4><b>${php(t.d)}</b></td></tr><tr><td colspan=2><b>Total withdrawals</b></td><td colspan=4><b>${php(t.w)}</b></td></tr><tr><td colspan=2><b>Net</b></td><td colspan=4><b>${php(t.d-t.w)}</b></td></tr>`:''}</table></div>`}
+function cashCsv(){if(rp.member)return[];const l=cashRep(),t=cashTot(l);return[[],['Cash Deposits & Withdrawals'],['Date','Type','Amount','Remarks','Reference','Recorded By'],...l.map(x=>[x.date,x.type,x.amount,x.remarks,x.ref,x.by]),['Total deposits','',t.d],['Total withdrawals','',t.w],['Net','',t.d-t.w]]}
+function cashDash(){const k=cm(),m=cashTot(db.cash.filter(x=>x.date.slice(0,7)==k)),a=cashTot(db.cash);
+ return `<div class="grid"><div class="stat"><span>Cash deposits (${ymLabel(k)})</span><b class="ok">${php(m.d)}</b></div><div class="stat"><span>Cash withdrawals (${ymLabel(k)})</span><b class="bad">${php(m.w)}</b></div><div class="stat"><span>Cash ledger balance (all time)</span><b>${php(a.d-a.w)}</b></div></div>`}
+function cashRecent(){const l=[...db.cash].sort((a,b)=>b.date.localeCompare(a.date)||String(b.ts).localeCompare(String(a.ts))).slice(0,5);
+ return `<div class="card"><div class="row" style="margin-bottom:6px"><h3 style="margin:0">Recent cash deposits & withdrawals</h3><button class="btn s sm" onclick="go('cash')">Open ledger</button></div><div class="wrap"><table><tr><th>Date</th><th>Type</th><th>Amount</th><th>Remarks</th></tr>${l.map(x=>`<tr><td>${esc(x.date)}</td><td class="${x.type=='Deposit'?'ok':'bad'}">${x.type}</td><td>${php(x.amount)}</td><td>${esc(x.remarks)}</td></tr>`).join('')||'<tr><td colspan=4 style="color:var(--mu)">No cash entries yet.</td></tr>'}</table></div></div>`}
+const MODS={dashboard:['Dashboard',['view']],members:['Members',['view','add','edit','delete']],payments:['Payments (inside members)',['view','add','delete']],reports:['Reports',['view']],cash:['Cash Ledger',['view','add','delete']],reminders:['Reminders',['view','add','edit','delete']],audit:['Audit Log',['view']],settings:['Settings',['view','backup','restore']]},
+ACTS=['view','add','edit','delete','backup','restore'],
+PRESETS={Admin:Object.entries(MODS).flatMap(([m,x])=>x[1].map(a=>m+'.'+a)),
+ Treasurer:['dashboard.view','members.view','members.add','members.edit','members.delete','payments.view','payments.add','payments.delete','reports.view','cash.view','cash.add','cash.delete','reminders.view','reminders.add','reminders.edit','reminders.delete','settings.view','settings.backup'],
+ Collector:['dashboard.view','members.view','members.add','payments.view','payments.add','reports.view','cash.view','reminders.view','settings.view'],
+ Viewer:['dashboard.view','members.view','payments.view','reports.view','cash.view','reminders.view','settings.view']},
+preset=r=>[...(PRESETS[r]||PRESETS.Viewer)],
+can=(m,a)=>{const u=db.users.find(u=>u.name==me);return !!u&&(u.role=='Admin'||(u.perms||[]).includes(m+'.'+a))},
+firstPage=()=>['dashboard','members','reports','cash','reminders','audit','settings'].find(m=>can(m,'view')),
+sameSet=(a,b)=>a.length==b.length&&a.every(x=>b.includes(x));
+function migrate(){db.users.forEach(u=>{if(!Array.isArray(u.perms))u.perms=preset(u.role)})}
+function permForm(n){const u=db.users.find(x=>x.name==n),adm=u.role=='Admin',has=(m,a)=>adm||(u.perms||[]).includes(m+'.'+a);
+ openModal(`<h2 style="margin-top:0">Permissions — ${esc(n)}</h2>${adm?'<p style="color:var(--mu)">Admins always have full access. Change the role to customize.</p>':''}
+ <form onsubmit="savePerm(event,'${esc(n)}')"><div class="row" style="justify-content:flex-start"><span style="color:var(--mu)">Presets:</span>${['Treasurer','Collector','Viewer'].map(r=>`<button type="button" class="btn s sm" ${adm?'disabled':''} onclick="applyPreset('${r}')">${r}</button>`).join('')}<button type="button" class="btn s sm" ${adm?'disabled':''} onclick="applyPreset('')">Clear all</button></div>
+ <div class="wrap"><table><tr><th>Module</th>${ACTS.map(a=>`<th style="text-align:center">${a[0].toUpperCase()+a.slice(1)}</th>`).join('')}<th style="text-align:center">All</th></tr>${Object.entries(MODS).map(([m,x])=>`<tr><td>${x[0]}</td>${ACTS.map(a=>`<td style="text-align:center">${x[1].includes(a)?`<input type="checkbox" style="width:auto" name="${m}.${a}" ${has(m,a)?'checked':''} ${adm?'disabled':''}>`:''}</td>`).join('')}<td style="text-align:center"><input type="checkbox" style="width:auto" ${adm?'disabled':''} onchange="[...this.closest('tr').querySelectorAll('input[name]')].forEach(c=>c.checked=this.checked)"></td></tr>`).join('')}</table></div>
+ <p style="color:var(--mu);font-size:12px">Ticking any action also turns on View for that module. Managing users always stays with Admins.</p>
+ <div class="row" style="justify-content:flex-end"><button type="button" class="btn s" onclick="closeModal()">Cancel</button>${adm?'':'<button class="btn">Save</button>'}</div></form>`)}
+function applyPreset(r){const p=r?preset(r):[];document.querySelectorAll('#mbody input[name]').forEach(c=>c.checked=p.includes(c.name))}
+function savePerm(e,n){e.preventDefault();if(!isAdmin())return;const u=db.users.find(x=>x.name==n),p=[...e.target.querySelectorAll('input[name]:checked')].map(c=>c.name);
+ p.slice().forEach(k=>{const v=k.split('.')[0]+'.view';if(!p.includes(v))p.push(v)});u.perms=p;
+ const m=['Treasurer','Collector','Viewer'].find(r=>sameSet(PRESETS[r],p));u.role=m||'Custom';
+ logIt('User permissions changed',n+' → '+u.role+': '+(p.slice().sort().join(', ')||'none'));save();closeModal();go('settings')}
+function dpSum(l){const d=l.reduce((t,p)=>t+(p.discAmt||0),0),n=l.reduce((t,p)=>t+(p.penAmt||0),0);return d||n?`<p><b>Discounts given:</b> ${php(d)} · <b>Penalties collected:</b> ${php(n)}</p>`:''}
+init();
+</script></body></html>
